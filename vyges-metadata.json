@@ -2,6 +2,7 @@
   "$schema": "https://vyges.com/schema/v1/vyges-metadata.schema.json",
   "x-version": "1.0.0",
   "name": "opentitan-rv-core-ibex",
+  "top_module": "rv_core_ibex_tlul",
   "version": "0.1.0",
   "description": "The rv_core_ibex package provides configuration structures and default parameters for the Ibex RISC-V core, including region mapping, crash dump handling, and power management interfaces.",
   "license": "Apache-2.0",
@@ -14,7 +15,7 @@
     "digital"
   ],
   "created": "2026-04-06T02:27:45Z",
-  "updated": "2026-04-24T04:50:00Z",
+  "updated": "2026-12-06T22:09:23Z",
   "source": {
     "type": "git",
     "url": "https://github.com/lowRISC/opentitan",
@@ -160,9 +161,44 @@
   },
   "dependencies": [
     {
-      "name": "ibex_pkg",
-      "type": "library",
-      "description": "Provides crash dump structure used in rv_core_ibex."
+      "name": "opentitan-lowrisc-ibex",
+      "type": "ip",
+      "fileset": "lowrisc:ibex:ibex_pkg"
+    },
+    {
+      "name": "opentitan-prim",
+      "type": "ip",
+      "fileset": "lowrisc:prim:mubi"
+    },
+    {
+      "name": "opentitan-prim",
+      "type": "ip",
+      "fileset": "lowrisc:prim:sec_anchor"
+    },
+    {
+      "name": "opentitan-prim",
+      "type": "ip",
+      "fileset": "lowrisc:prim:sparse_fsm"
+    },
+    {
+      "name": "opentitan-prim",
+      "type": "ip",
+      "fileset": "rtl"
+    },
+    {
+      "name": "opentitan-lowrisc-ibex",
+      "type": "ip",
+      "fileset": "lowrisc:ibex:ibex_top"
+    },
+    {
+      "name": "opentitan-tlul",
+      "type": "ip",
+      "fileset": "lowrisc:tlul:adapter_host"
+    },
+    {
+      "name": "opentitan-prim-generic",
+      "type": "ip",
+      "fileset": "lowrisc:prim_generic:ram_1p_pkg"
     }
   ],
   "test": {
@@ -215,6 +251,43 @@
     },
     "schema": {
       "version": "1.0.0"
+    }
+  },
+  "filesets": {
+    "lowrisc:ip:rv_core_ibex_cheriot_switch": {
+      "type": "rtl",
+      "files": [
+        "rtl/rv_core_ibex_cheriot_switch.sv"
+      ],
+      "depends": [
+        "opentitan-prim",
+        "lowrisc:prim:mubi",
+        "lowrisc:prim:sec_anchor",
+        "lowrisc:prim:sparse_fsm"
+      ]
+    },
+    "lowrisc:ip:rv_core_ibex_pkg": {
+      "type": "rtl",
+      "files": [
+        "rtl/rv_core_ibex_pkg.sv"
+      ],
+      "depends": [
+        "lowrisc:ibex:ibex_pkg"
+      ]
+    },
+    "vyges:ip:rv_core_ibex_tlul": {
+      "type": "rtl",
+      "files": [
+        "vyges-additions/rv_core_ibex_tlul.sv"
+      ],
+      "depends": [
+        "lowrisc:ibex:ibex_top",
+        "lowrisc:tlul:adapter_host",
+        "lowrisc:prim_generic:ram_1p_pkg",
+        "opentitan-prim",
+        "lowrisc:prim:mubi",
+        "lowrisc:ip:rv_core_ibex_pkg"
+      ]
     }
   }
 }
