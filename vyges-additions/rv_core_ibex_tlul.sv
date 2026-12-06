@@ -174,9 +174,9 @@ module rv_core_ibex_tlul
     .rst_ni                      (rst_ni),
     .test_en_i                   (1'b0),
     .ram_cfg_icache_tag_i        ('0),
-    .ram_cfg_rsp_icache_tag_o    (ram_cfg_rsp_icache_tag),
+    .ram_cfg_icache_tag_o        (ram_cfg_rsp_icache_tag),
     .ram_cfg_icache_data_i       ('0),
-    .ram_cfg_rsp_icache_data_o   (ram_cfg_rsp_icache_data),
+    .ram_cfg_icache_data_o       (ram_cfg_rsp_icache_data),
     .hart_id_i                   (hart_id_i),
     .boot_addr_i                 (boot_addr_i),
     // Instruction fetch

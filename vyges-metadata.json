@@ -15,7 +15,7 @@
     "digital"
   ],
   "created": "2026-04-06T02:27:45Z",
-  "updated": "2026-12-06T22:09:23Z",
+  "updated": "2026-12-06T22:33:39Z",
   "source": {
     "type": "git",
     "url": "https://github.com/lowRISC/opentitan",
@@ -63,20 +63,21 @@
       "type": "bus",
       "direction": "master",
       "protocol": "TL-UL",
-      "port": "tl",
       "description": "TL-UL host (master) bus to the SoC crossbar; bridges Ibex OBI data accesses to TL-UL.",
       "signals": [
         {
           "name": "tl_o",
           "direction": "output",
           "type": "bus",
-          "description": "TL-UL host-to-device channel (request)"
+          "description": "TL-UL host-to-device channel (request)",
+          "width": 109
         },
         {
           "name": "tl_i",
           "direction": "input",
           "type": "bus",
-          "description": "TL-UL device-to-host channel (response)"
+          "description": "TL-UL device-to-host channel (response)",
+          "width": 66
         }
       ]
     },
