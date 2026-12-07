@@ -15,7 +15,7 @@
     "digital"
   ],
   "created": "2026-04-06T02:27:45Z",
-  "updated": "2026-12-06T22:33:39Z",
+  "updated": "2026-12-07T02:37:17Z",
   "source": {
     "type": "git",
     "url": "https://github.com/lowRISC/opentitan",
@@ -63,7 +63,30 @@
       "type": "bus",
       "direction": "master",
       "protocol": "TL-UL",
-      "description": "TL-UL host (master) bus to the SoC crossbar; bridges Ibex OBI data accesses to TL-UL.",
+      "name": "instr",
+      "description": "TL-UL host bus to the SoC crossbar for Ibex's instruction fetches (a_user.instr_type set).",
+      "signals": [
+        {
+          "name": "tl_instr_o",
+          "direction": "output",
+          "type": "bus",
+          "description": "TL-UL host-to-device (instruction fetch)",
+          "width": 109
+        },
+        {
+          "name": "tl_instr_i",
+          "direction": "input",
+          "type": "bus",
+          "description": "TL-UL device-to-host (instruction fetch)",
+          "width": 66
+        }
+      ]
+    },
+    {
+      "type": "bus",
+      "direction": "master",
+      "protocol": "TL-UL",
+      "description": "TL-UL host bus to the SoC crossbar for Ibex's data accesses.",
       "signals": [
         {
           "name": "tl_o",
@@ -87,7 +110,15 @@
       "protocol": "custom",
       "port": "boot_addr_i",
       "width": 32,
-      "description": "Boot address (instruction fetch base, e.g. ROM base)."
+      "description": "Boot address: ibex fetches its first instruction at {boot_addr_i[31:8], 8'h80}."
+    },
+    {
+      "type": "data",
+      "direction": "input",
+      "protocol": "custom",
+      "port": "hart_id_i",
+      "width": 32,
+      "description": "Hart ID, read by software from the mhartid CSR."
     },
     {
       "type": "interrupt",
@@ -114,7 +145,7 @@
       "description": "RISC-V machine external interrupt (level)."
     },
     {
-      "type": "interrupt",
+      "type": "status",
       "direction": "output",
       "protocol": "custom",
       "port": "core_sleep_o",
@@ -124,16 +155,10 @@
   ],
   "parameters": [
     {
-      "name": "BootRomFile",
-      "type": "string",
-      "default": "",
-      "description": "Path to hex firmware image for the boot ROM; empty string means NOP-fill."
-    },
-    {
-      "name": "BootRomDepth",
-      "type": "int",
-      "default": 8192,
-      "description": "Boot ROM depth in 32-bit words (default 8192 = 32 KB)."
+      "name": "SecureIbex",
+      "type": "bit",
+      "default": 0,
+      "description": "1 = SecureIbex (lockstep, register-file and memory ECC, dummy instructions); 0 = standard."
     }
   ],
   "performance": {},

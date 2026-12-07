@@ -1,16 +1,17 @@
-// rv_core_ibex_tlul.sv — Thin TL-UL wrapper around ibex_top for Edge Sensor SoC
+// rv_core_ibex_tlul.sv — Thin TL-UL wrapper around ibex_top (insecure configuration)
 //
-// Bridges ibex's native OBI-style instruction + data interfaces to TL-UL:
-//   - Instruction fetch: synchronous BRAM (Vivado/sim inferred).
-//       BootRomFile = "" (default) → all-NOP fill (simulation/elaboration).
-//       BootRomFile = "boot.hex"  → $readmemh pre-loaded firmware (FPGA).
-//       Vivado infers BootRomDepth×32b as BRAM36 automatically.
-//   - Data access: tlul_adapter_host → xbar_main → UART / FFT / ROM / RAM
+// Bridges ibex's native OBI-style instruction and data interfaces to TL-UL, each through its own
+// tlul_adapter_host, so both reach the crossbar as two host ports:
+//   - Instruction fetch: tl_instr_o / tl_instr_i (a_user.instr_type = MuBi4True)
+//   - Data access:       tl_o / tl_i
+// The CPU holds no memory: the boot code is in whatever device the crossbar puts at boot_addr_i
+// (a ROM on the same crossbar), and instruction fetches and data loads both reach it there.
+// A TL-UL device that refuses instruction fetches (tlul_adapter_sram with en_ifetch_i false)
+// answers a fetch with an error, which ibex takes as an instruction access fault.
 //
 // Parameters:
-//   BootRomFile  : path to hex firmware image; "" means NOP-fill
-//   BootRomDepth : ROM depth in 32-bit words (default 8192 = 32 KB)
-//   SecureIbex=0  ICache=0  BranchPredictor=0  WritebackStage=0
+//   SecureIbex : 0 (default) = standard mode; 1 = SecureIbex (lockstep, ECC, dummy instructions)
+//   ICache=0  BranchPredictor=0  WritebackStage=0  PMP off
 
 `include "prim_assert.sv"
 
@@ -18,8 +19,6 @@ module rv_core_ibex_tlul
   import ibex_pkg::*;
   import prim_mubi_pkg::*;
 #(
-  parameter string BootRomFile  = "",   // "" = NOP-fill; non-empty = $readmemh firmware
-  parameter int    BootRomDepth = 8192, // 32-bit words; 8192 × 4 B = 32 KB
   // Root-of-Trust hardening toggle. 0 (default) = standard mode: no lockstep,
   // dummy instructions, or register-file/memory ECC. 1 = SecureIbex. Driven by
   // the soc-spec cpus[].config.security_mode knob ('secure' -> 1). Forwarded to
@@ -28,10 +27,14 @@ module rv_core_ibex_tlul
 ) (
   input  logic         clk_i,
   input  logic         rst_ni,
-  input  logic [31:0]  boot_addr_i,    // typically ROM base = 32'h00008000
+  input  logic [31:0]  boot_addr_i,    // ibex fetches its first instruction at {boot_addr_i[31:8], 8'h80}
   input  logic [31:0]  hart_id_i,
 
-  // TL-UL data bus to crossbar
+  // TL-UL instruction-fetch host port to the crossbar
+  output tlul_pkg::tl_h2d_t tl_instr_o,
+  input  tlul_pkg::tl_d2h_t tl_instr_i,
+
+  // TL-UL data host port to the crossbar
   output tlul_pkg::tl_h2d_t tl_o,
   input  tlul_pkg::tl_d2h_t tl_i,
 
@@ -44,48 +47,39 @@ module rv_core_ibex_tlul
   output logic core_sleep_o
 );
 
-  // ── Instruction fetch: synchronous BRAM ────────────────────────────────────
-  // BootRomFile = "" → NOP-fill (all 32'h00000013); Ibex loops without hanging.
-  // BootRomFile set  → $readmemh firmware; Vivado infers BootRomDepth×32b BRAM.
-  // Timing: grant is always immediate; rvalid fires 1 cycle after req.
-  // Address: boot_addr_i = 0x00008000; word index = addr[clog2(Depth)+1 : 2].
-  logic       instr_req;
-  logic       instr_gnt;
+  // ── Instruction fetch: tlul_adapter_host → crossbar ────────────────────────
+  logic        instr_req;
+  logic        instr_gnt;
   logic [31:0] instr_addr;
   logic        instr_rvalid;
   logic [31:0] instr_rdata;
   logic [6:0]  instr_rdata_intg;
   logic        instr_err;
 
-  // Boot ROM — depth in 32-bit words
-  logic [31:0] boot_rom [BootRomDepth];
-  initial begin
-    if (BootRomFile != "") begin
-      $readmemh(BootRomFile, boot_rom);
-    end else begin
-      for (int i = 0; i < BootRomDepth; i++) boot_rom[i] = 32'h00000013; // NOP
-    end
-  end
-
-  localparam int unsigned RomAddrW = $clog2(BootRomDepth);
-  logic [RomAddrW-1:0] instr_word_addr;
-  assign instr_word_addr = instr_addr[RomAddrW+1 : 2];
-
-  assign instr_gnt        = instr_req;   // always ready
-  assign instr_rdata_intg = 7'h0;
-  assign instr_err        = 1'b0;
-
-  // Synchronous read — Vivado infers as BRAM; 1-cycle latency matches rvalid
-  always_ff @(posedge clk_i) begin
-    if (instr_req)
-      instr_rdata <= boot_rom[instr_word_addr];
-  end
-
-  // rvalid 1 cycle after accepted request (gnt is always 1, so just req)
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) instr_rvalid <= 1'b0;
-    else         instr_rvalid <= instr_req;
-  end
+  tlul_adapter_host #(
+    .MAX_REQS               (1),
+    .EnableDataIntgGen      (1),
+    .EnableRspDataIntgCheck (0)
+  ) u_instr_adapter (
+    .clk_i         (clk_i),
+    .rst_ni        (rst_ni),
+    .req_i         (instr_req),
+    .gnt_o         (instr_gnt),
+    .addr_i        (instr_addr),
+    .we_i          (1'b0),
+    .wdata_i       (32'h0),
+    .wdata_intg_i  (7'h0),
+    .be_i          (4'b1111),
+    .instr_type_i  (MuBi4True),
+    .user_rsvd_i   ('0),
+    .valid_o       (instr_rvalid),
+    .rdata_o       (instr_rdata),
+    .rdata_intg_o  (instr_rdata_intg),
+    .err_o         (instr_err),
+    .intg_err_o    (),
+    .tl_o          (tl_instr_o),
+    .tl_i          (tl_instr_i)
+  );
 
   // ── Data bus: tlul_adapter_host → crossbar ──────────────────────────────────
   logic        data_req;
