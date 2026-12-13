@@ -1,4 +1,4 @@
-// rv_core_ibex_tlul.sv — Thin TL-UL wrapper around ibex_top (insecure configuration)
+// rv_core_ibex_tlul.sv — Thin TL-UL wrapper around ibex_top 
 //
 // Bridges ibex's native OBI-style instruction and data interfaces to TL-UL, each through its own
 // tlul_adapter_host, so both reach the crossbar as two host ports:
@@ -10,8 +10,11 @@
 // answers a fetch with an error, which ibex takes as an instruction access fault.
 //
 // Parameters:
-//   SecureIbex : 0 (default) = standard mode; 1 = SecureIbex (lockstep, ECC, dummy instructions)
-//   ICache=0  BranchPredictor=0  WritebackStage=0  PMP off
+//   SecureIbex : 0 (default) = standard mode; 1 = SecureIbex (lockstep, ECC, dummy instructions), as
+//                OpenTitan Earl Grey. A fatal error then stops the core until reset.
+//   PMPEnable  : 0 (default); 1 = ePMP, 16 regions, granularity 0, as Earl Grey. No rule is set at
+//                reset (Earl Grey's reset rules hold its own addresses): firmware sets them first.
+//   ICache=0  BranchPredictor=0  WritebackStage=0
 
 `include "prim_assert.sv"
 
@@ -19,11 +22,12 @@ module rv_core_ibex_tlul
   import ibex_pkg::*;
   import prim_mubi_pkg::*;
 #(
-  // Root-of-Trust hardening toggle. 0 (default) = standard mode: no lockstep,
-  // dummy instructions, or register-file/memory ECC. 1 = SecureIbex. Driven by
-  // the soc-spec cpus[].config.security_mode knob ('secure' -> 1). Forwarded to
-  // ibex_top, which derives MemECC/Lockstep/DummyInstructions from it.
-  parameter bit    SecureIbex   = 1'b0
+  // 1: hardened core. ibex_top derives lockstep, dummy instructions and MemECC from it.
+  parameter bit    SecureIbex   = 1'b0,
+  // Physical memory protection (ePMP, 16 regions). Off by default.
+  parameter bit    PMPEnable    = 1'b0,
+  // Stop on a bus integrity error too: for a SoC without an alert handler.
+  parameter bit    StopOnIntgErr = 1'b1
 ) (
   input  logic         clk_i,
   input  logic         rst_ni,
@@ -44,7 +48,10 @@ module rv_core_ibex_tlul
   input  logic irq_external_i,
 
   // Status
-  output logic core_sleep_o
+  output logic core_sleep_o,
+  // Errors since reset; alert inputs of the SoC.
+  output logic fatal_core_err_o,
+  output logic fatal_intg_err_o
 );
 
   // ── Instruction fetch: tlul_adapter_host → crossbar ────────────────────────
@@ -56,9 +63,15 @@ module rv_core_ibex_tlul
   logic [6:0]  instr_rdata_intg;
   logic        instr_err;
 
+  // fetches carry no data: the integrity code of 0, as OpenTitan ties it
+  logic [6:0]  instr_wdata_intg;
+  logic [31:0] unused_instr_wdata;
+  assign {instr_wdata_intg, unused_instr_wdata} = prim_secded_pkg::prim_secded_inv_39_32_enc('0);
+  logic ibus_intg_err, dbus_intg_err;
+
   tlul_adapter_host #(
     .MAX_REQS               (1),
-    .EnableDataIntgGen      (1),
+    .EnableDataIntgGen      (~SecureIbex),
     .EnableRspDataIntgCheck (0)
   ) u_instr_adapter (
     .clk_i         (clk_i),
@@ -68,7 +81,7 @@ module rv_core_ibex_tlul
     .addr_i        (instr_addr),
     .we_i          (1'b0),
     .wdata_i       (32'h0),
-    .wdata_intg_i  (7'h0),
+    .wdata_intg_i  (instr_wdata_intg),
     .be_i          (4'b1111),
     .instr_type_i  (MuBi4True),
     .user_rsvd_i   ('0),
@@ -76,7 +89,7 @@ module rv_core_ibex_tlul
     .rdata_o       (instr_rdata),
     .rdata_intg_o  (instr_rdata_intg),
     .err_o         (instr_err),
-    .intg_err_o    (),
+    .intg_err_o    (ibus_intg_err),
     .tl_o          (tl_instr_o),
     .tl_i          (tl_instr_i)
   );
@@ -96,7 +109,8 @@ module rv_core_ibex_tlul
 
   tlul_adapter_host #(
     .MAX_REQS            (1),
-    // Must be 1: Ibex with MemECC=0 drives wdata_intg_i=0, but any slave that
+    // A hardened core drives the write integrity itself, as in OpenTitan's wrapper. Otherwise it
+    // must be made here: Ibex with MemECC=0 drives wdata_intg_i=0, but any slave that
     // runs tlul_cmd_intg_chk (e.g. uart_reg_top) decodes data_intg
     // unconditionally and trips d_error when it doesn't match a_data. With
     // EnableDataIntgGen=1 the tlul_cmd_intg_gen wrapper inside the adapter
@@ -104,7 +118,7 @@ module rv_core_ibex_tlul
     // EnableRspDataIntgCheck stays 0 so we don't demand integrity on return
     // data; rsp_intg (always decoded by tlul_rsp_intg_chk) is a separate
     // field sourced from the slave side, fixed by the slave-side rsp_intg_gen.
-    .EnableDataIntgGen   (1),
+    .EnableDataIntgGen   (~SecureIbex),
     .EnableRspDataIntgCheck (0)
   ) u_data_adapter (
     .clk_i         (clk_i),
@@ -122,7 +136,7 @@ module rv_core_ibex_tlul
     .rdata_o       (data_rdata),
     .rdata_intg_o  (data_rdata_intg),
     .err_o         (data_err),
-    .intg_err_o    (),                 // unused — MemECC=0
+    .intg_err_o    (dbus_intg_err),    
     .tl_o          (tl_o),
     .tl_i          (tl_i)
   );
@@ -149,8 +163,41 @@ module rv_core_ibex_tlul
   ibex_mubi_t lockstep_cmp_en;
   /* verilator lint_on UNUSED */
 
+  // OpenTitan's fatal core error (an internal major alert such as a lockstep mismatch, or a double fault)
+  // stops the core's fetch until reset. Its fatal integrity error (bad integrity on the bus) only raises
+  // an alert, whose handler escalates; a SoC without an alert handler sets StopOnIntgErr and stops on it.
+  // The stored enable is ibex's multi-bit value: a single flipped bit reads as off, never as on.
+  logic                          fatal_core_err, fatal_intg_err;
+  logic [ibex_pkg::IbexMuBiWidth-1:0] fetch_enable_d, fetch_enable_q;
+  assign fatal_core_err = alert_major_internal | double_fault;
+  assign fatal_intg_err = alert_major_bus | ibus_intg_err | dbus_intg_err;
+  assign fetch_enable_d = (SecureIbex && (fatal_core_err || (StopOnIntgErr && fatal_intg_err))) ?
+                          ibex_pkg::IbexMuBiOff : fetch_enable_q;
+  prim_flop #(
+    .Width      (ibex_pkg::IbexMuBiWidth),
+    .ResetValue (ibex_pkg::IbexMuBiOn)
+  ) u_fetch_enable (
+    .clk_i  (clk_i),
+    .rst_ni (rst_ni),
+    .d_i    (fetch_enable_d),
+    .q_o    (fetch_enable_q)
+  );
+
+  // kept until reset, as the fatal alerts are
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      fatal_core_err_o <= 1'b0;
+      fatal_intg_err_o <= 1'b0;
+    end else begin
+      if (fatal_core_err) fatal_core_err_o <= 1'b1;
+      if (fatal_intg_err) fatal_intg_err_o <= 1'b1;
+    end
+  end
+
   ibex_top #(
-    .PMPEnable          (1'b0),
+    .PMPEnable          (PMPEnable),
+    .PMPGranularity     (0),
+    .PMPNumRegions      (16),
     .RV32E              (1'b0),
     .RV32M              (ibex_pkg::RV32MFast),
     .RV32B              (ibex_pkg::RV32BNone),
@@ -208,8 +255,7 @@ module rv_core_ibex_tlul
     .debug_req_i                 (1'b0),
     .crash_dump_o                (crash_dump),
     .double_fault_seen_o         (double_fault),
-    // Fetch enable (IbexMuBiOn = 4'b0101)
-    .fetch_enable_i              (ibex_pkg::IbexMuBiOn),
+    .fetch_enable_i              (ibex_pkg::ibex_mubi_t'(fetch_enable_q)),
     .alert_minor_o               (alert_minor),
     .alert_major_internal_o      (alert_major_internal),
     .alert_major_bus_o           (alert_major_bus),

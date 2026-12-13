@@ -15,7 +15,7 @@
     "digital"
   ],
   "created": "2026-04-06T02:27:45Z",
-  "updated": "2026-12-07T06:43:18Z",
+  "updated": "2026-12-13T19:15:43Z",
   "source": {
     "type": "git",
     "url": "https://github.com/lowRISC/opentitan",
@@ -152,6 +152,22 @@
       "port": "core_sleep_o",
       "width": 1,
       "description": "CPU sleep status output for power management."
+    },
+    {
+      "type": "status",
+      "direction": "output",
+      "protocol": "custom",
+      "port": "fatal_core_err_o",
+      "width": 1,
+      "description": "OpenTitan's fatal core error (internal major alert or double fault) since reset: an alert input of the SoC."
+    },
+    {
+      "type": "status",
+      "direction": "output",
+      "protocol": "custom",
+      "port": "fatal_intg_err_o",
+      "width": 1,
+      "description": "OpenTitan's fatal bus integrity error since reset: an alert input of the SoC."
     }
   ],
   "clock_domains": [
@@ -185,7 +201,19 @@
       "name": "SecureIbex",
       "type": "bit",
       "default": 0,
-      "description": "1 = SecureIbex (lockstep, register-file and memory ECC, dummy instructions); 0 = standard."
+      "description": "1 = SecureIbex (lockstep, register-file and memory ECC, dummy instructions), as OpenTitan Earl Grey; a fatal error then stops the core until reset. 0 = standard."
+    },
+    {
+      "name": "PMPEnable",
+      "type": "bit",
+      "default": 0,
+      "description": "1 = physical memory protection (ePMP, 16 regions, granularity 0), as OpenTitan Earl Grey; no rule is set at reset, firmware sets them. 0 = none."
+    },
+    {
+      "name": "StopOnIntgErr",
+      "type": "bit",
+      "default": 1,
+      "description": "1 = a hardened core also stops on a bus integrity error (a SoC without an alert handler). 0 = it only reports it on fatal_intg_err_o (OpenTitan: the alert handler escalates)."
     }
   ],
   "performance": {},
