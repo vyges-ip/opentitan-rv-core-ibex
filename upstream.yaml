@@ -3,7 +3,7 @@ upstream:
   type: "monorepo"
   source: https://github.com/lowRISC/opentitan
   path: hw/ip/rv_core_ibex
-  commit: 269ce1b32e36d617ccc62d9e7a71494f6f8fb52b
+  commit: 6a46099a5589717605c62a2a966fafc918a6bbf1
   extracted_at: "2026-03-23T02:09:25Z"
 import:
   rtl:
